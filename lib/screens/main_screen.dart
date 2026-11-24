@@ -96,128 +96,16 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   Future<void> _openDeviceDialog({SmartDevice? device}) async {
-    final formKey = GlobalKey<FormState>();
-    final nameController = TextEditingController(text: device?.name ?? '');
-    final roomController = TextEditingController(text: device?.room ?? '');
+    final result = await showDialog<SmartDevice>(
+      context: context,
+      builder: (dialogContext) {
+        return _DeviceDialog(device: device);
+      },
+    );
 
-    String selectedIcon = device?.iconKey ?? 'lightbulb';
+    if (result == null || !mounted) return;
 
     try {
-      final result = await showDialog<SmartDevice>(
-        context: context,
-        builder: (dialogContext) {
-          return StatefulBuilder(
-            builder: (context, setDialogState) {
-              return AlertDialog(
-                title: Text(device == null ? 'Add Device' : 'Edit Device'),
-                content: Form(
-                  key: formKey,
-                  child: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        TextFormField(
-                          controller: nameController,
-                          decoration: const InputDecoration(
-                            labelText: 'Device name',
-                            prefixIcon: Icon(Icons.devices),
-                          ),
-                          validator: (value) {
-                            if (value == null || value.trim().isEmpty) {
-                              return 'Enter device name';
-                            }
-                            return null;
-                          },
-                        ),
-                        const SizedBox(height: 16),
-                        TextFormField(
-                          controller: roomController,
-                          decoration: const InputDecoration(
-                            labelText: 'Room',
-                            prefixIcon: Icon(Icons.meeting_room_outlined),
-                          ),
-                          validator: (value) {
-                            if (value == null || value.trim().isEmpty) {
-                              return 'Enter room name';
-                            }
-                            return null;
-                          },
-                        ),
-                        const SizedBox(height: 16),
-                        DropdownButtonFormField<String>(
-                          initialValue: selectedIcon,
-                          decoration: const InputDecoration(
-                            labelText: 'Device type',
-                            prefixIcon: Icon(Icons.category_outlined),
-                          ),
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'lightbulb',
-                              child: Text('Light'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'thermostat',
-                              child: Text('Thermostat'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'security',
-                              child: Text('Security sensor'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'power',
-                              child: Text('Other device'),
-                            ),
-                          ],
-                          onChanged: (value) {
-                            if (value != null) {
-                              setDialogState(() {
-                                selectedIcon = value;
-                              });
-                            }
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(dialogContext),
-                    child: const Text('Cancel'),
-                  ),
-                  FilledButton(
-                    onPressed: () {
-                      if (!formKey.currentState!.validate()) return;
-
-                      final newDevice = device == null
-                          ? SmartDevice(
-                              id: DateTime.now().microsecondsSinceEpoch
-                                  .toString(),
-                              name: nameController.text.trim(),
-                              room: roomController.text.trim(),
-                              status: 'OFF',
-                              iconKey: selectedIcon,
-                              isActive: false,
-                            )
-                          : device.copyWith(
-                              name: nameController.text.trim(),
-                              room: roomController.text.trim(),
-                              iconKey: selectedIcon,
-                            );
-
-                      Navigator.pop(dialogContext, newDevice);
-                    },
-                    child: Text(device == null ? 'Add' : 'Save'),
-                  ),
-                ],
-              );
-            },
-          );
-        },
-      );
-
-      if (result == null || !mounted) return;
-
       if (device == null) {
         await Dependencies.deviceRepository.addDevice(result);
       } else {
@@ -231,6 +119,7 @@ class _MainScreenState extends State<MainScreen> {
           _devices.add(result);
         } else {
           final index = _devices.indexWhere((item) => item.id == result.id);
+
           if (index != -1) {
             _devices[index] = result;
           }
@@ -246,9 +135,6 @@ class _MainScreenState extends State<MainScreen> {
       if (mounted) {
         _showMessage('Operation failed: $e');
       }
-    } finally {
-      nameController.dispose();
-      roomController.dispose();
     }
   }
 
@@ -439,6 +325,146 @@ class _MainScreenState extends State<MainScreen> {
           },
         ),
       ),
+    );
+  }
+}
+
+class _DeviceDialog extends StatefulWidget {
+  final SmartDevice? device;
+
+  const _DeviceDialog({this.device});
+
+  @override
+  State<_DeviceDialog> createState() => _DeviceDialogState();
+}
+
+class _DeviceDialogState extends State<_DeviceDialog> {
+  final _formKey = GlobalKey<FormState>();
+
+  late final TextEditingController _nameController;
+  late final TextEditingController _roomController;
+
+  late String _selectedIcon;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _nameController = TextEditingController(text: widget.device?.name ?? '');
+
+    _roomController = TextEditingController(text: widget.device?.room ?? '');
+
+    _selectedIcon = widget.device?.iconKey ?? 'lightbulb';
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _roomController.dispose();
+    super.dispose();
+  }
+
+  void _saveDevice() {
+    if (!_formKey.currentState!.validate()) return;
+
+    final device = widget.device == null
+        ? SmartDevice(
+            id: DateTime.now().microsecondsSinceEpoch.toString(),
+            name: _nameController.text.trim(),
+            room: _roomController.text.trim(),
+            status: 'OFF',
+            iconKey: _selectedIcon,
+            isActive: false,
+          )
+        : widget.device!.copyWith(
+            name: _nameController.text.trim(),
+            room: _roomController.text.trim(),
+            iconKey: _selectedIcon,
+          );
+
+    Navigator.of(context).pop(device);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.device == null ? 'Add Device' : 'Edit Device'),
+      content: Form(
+        key: _formKey,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: _nameController,
+                decoration: const InputDecoration(
+                  labelText: 'Device name',
+                  prefixIcon: Icon(Icons.devices),
+                ),
+                validator: (value) {
+                  if (value == null || value.trim().isEmpty) {
+                    return 'Enter device name';
+                  }
+
+                  return null;
+                },
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _roomController,
+                decoration: const InputDecoration(
+                  labelText: 'Room',
+                  prefixIcon: Icon(Icons.meeting_room_outlined),
+                ),
+                validator: (value) {
+                  if (value == null || value.trim().isEmpty) {
+                    return 'Enter room name';
+                  }
+
+                  return null;
+                },
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<String>(
+                initialValue: _selectedIcon,
+                decoration: const InputDecoration(
+                  labelText: 'Device type',
+                  prefixIcon: Icon(Icons.category_outlined),
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'lightbulb', child: Text('Light')),
+                  DropdownMenuItem(
+                    value: 'thermostat',
+                    child: Text('Thermostat'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'security',
+                    child: Text('Security sensor'),
+                  ),
+                  DropdownMenuItem(value: 'power', child: Text('Other device')),
+                ],
+                onChanged: (value) {
+                  if (value != null) {
+                    setState(() {
+                      _selectedIcon = value;
+                    });
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _saveDevice,
+          child: Text(widget.device == null ? 'Add' : 'Save'),
+        ),
+      ],
     );
   }
 }
