@@ -39,15 +39,25 @@ class _MainScreenState extends State<MainScreen> {
   String _mqttStatus = 'Connecting...';
   String _lastMqttMessage = 'No messages yet';
   String _mqttSendStatus = 'No messages sent yet';
-
+  bool _mqttConnecting = false;
   StreamSubscription<String>? _mqttMessageSubscription;
 
   @override
   void initState() {
     super.initState();
     _loadDevices();
+
+    // Слухаємо MQTT-повідомлення один раз
+    _mqttMessageSubscription = _mqttService.messages.listen((message) {
+      if (!mounted) return;
+
+      setState(() {
+        _lastMqttMessage = message;
+        _mqttSendStatus = 'Message received from broker';
+      });
+    });
+
     _initNetworkMonitoring();
-    _initMqtt();
   }
 
   Future<void> _loadDevices() async {
@@ -69,12 +79,10 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   Future<void> _initNetworkMonitoring() async {
-    // Subscribe to network changes
-    _networkSubscription = _networkService.connectivityStream.listen((results) {
-      _updateNetworkStatus(results);
-    });
+    _networkSubscription = _networkService.connectivityStream.listen(
+      _updateNetworkStatus,
+    );
 
-    // Check current network status
     final results = await _networkService.checkConnectivity();
 
     if (!mounted) return;
@@ -85,23 +93,63 @@ class _MainScreenState extends State<MainScreen> {
   void _updateNetworkStatus(List<ConnectivityResult> results) {
     if (!mounted) return;
 
+    final online = _networkService.isConnected(results);
+    final networkType = _networkService.getNetworkType(results);
+
     setState(() {
-      _isOnline = _networkService.isConnected(results);
-      _networkType = _networkService.getNetworkType(results);
+      _isOnline = online;
+      _networkType = networkType;
     });
+
+    if (!online) {
+      // Втратили мережу — відключаємо MQTT
+      _mqttService.disconnect();
+
+      setState(() {
+        _isMqttConnected = false;
+        _mqttStatus = 'Disconnected: no network';
+      });
+    } else {
+      // Мережа з'явилася — пробуємо підключитися знову
+      _connectMqtt();
+    }
   }
 
-  Future<void> _initMqtt() async {
+  Future<void> _connectMqtt() async {
     if (!_isOnline) {
       setState(() {
+        _isMqttConnected = false;
         _mqttStatus = 'Waiting for network...';
       });
+      return;
     }
+
+    if (_mqttConnecting || _isMqttConnected) return;
+
+    _mqttConnecting = true;
+
+    setState(() {
+      _mqttStatus = 'Connecting to broker...';
+    });
 
     try {
       final connected = await _mqttService.connect();
 
-      if (!mounted) return;
+      if (!mounted) {
+        if (connected) _mqttService.disconnect();
+        return;
+      }
+
+      // Перевіряємо, чи мережа не зникла під час підключення
+      if (!_isOnline) {
+        _mqttService.disconnect();
+
+        setState(() {
+          _isMqttConnected = false;
+          _mqttStatus = 'Disconnected: no network';
+        });
+        return;
+      }
 
       setState(() {
         _isMqttConnected = connected;
@@ -109,28 +157,19 @@ class _MainScreenState extends State<MainScreen> {
       });
 
       if (connected) {
-        // Слухаємо вхідні повідомлення
-        _mqttMessageSubscription = _mqttService.messages.listen((message) {
-          if (!mounted) return;
-
-          setState(() {
-            _lastMqttMessage = message;
-            _mqttSendStatus = 'Message received from broker';
-          });
-        });
-
-        // Підписуємося на тестову тему
         _mqttService.subscribe('homeflow/lab01/test/messages');
       }
     } catch (e) {
-      if (!mounted) return;
+      debugPrint('MQTT connection error: $e');
 
-      setState(() {
-        _isMqttConnected = false;
-        _mqttStatus = 'Connection error';
-      });
-
-      debugPrint('MQTT initialization error: $e');
+      if (mounted) {
+        setState(() {
+          _isMqttConnected = false;
+          _mqttStatus = 'Connection error';
+        });
+      }
+    } finally {
+      _mqttConnecting = false;
     }
   }
 
