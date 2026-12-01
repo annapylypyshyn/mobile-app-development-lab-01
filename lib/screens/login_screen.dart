@@ -4,6 +4,7 @@ import '../core/dependencies.dart';
 import '../theme/app_theme.dart';
 import '../widgets/custom_button.dart';
 import '../widgets/custom_text_field.dart';
+import '../services/network_service.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -16,6 +17,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  final NetworkService _networkService = NetworkService();
 
   bool _isLoading = false;
 
@@ -28,6 +30,20 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _signIn() async {
     if (!_formKey.currentState!.validate()) return;
+
+    // Перевірка мережевого підключення перед авторизацією
+    final connectivityResults = await _networkService.checkConnectivity();
+
+    if (!_networkService.isConnected(connectivityResults)) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No internet connection. Please check your network.'),
+        ),
+      );
+      return;
+    }
 
     setState(() => _isLoading = true);
 

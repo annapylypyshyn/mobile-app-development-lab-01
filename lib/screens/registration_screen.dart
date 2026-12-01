@@ -116,6 +116,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                         if (value == null || value.trim().isEmpty) {
                           return 'Please enter your name';
                         }
+                        if (RegExp(r'\d').hasMatch(value)) {
+                          return 'Name cannot contain numbers';
+                        }
 
                         if (value.trim().length < 2) {
                           return 'Name must contain at least 2 characters';
@@ -158,8 +161,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                           return 'Please enter a password';
                         }
 
-                        if (value.length < 6) {
-                          return 'Password must contain at least 6 characters';
+                        if (value.length < 8) {
+                          return 'Password must contain at least 8 characters';
                         }
 
                         return null;
