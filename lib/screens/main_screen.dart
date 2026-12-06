@@ -6,6 +6,13 @@ import '../theme/app_theme.dart';
 import '../widgets/home_status_card.dart';
 import '../widgets/sensor_card.dart';
 import '../widgets/device_card.dart';
+import '../services/mqtt_service.dart';
+
+import 'dart:async';
+
+import 'package:connectivity_plus/connectivity_plus.dart';
+
+import '../services/network_service.dart';
 
 class MainScreen extends StatefulWidget {
   const MainScreen({super.key});
@@ -18,10 +25,39 @@ class _MainScreenState extends State<MainScreen> {
   List<SmartDevice> _devices = [];
   bool _isLoading = true;
 
+  // Network monitoring
+  final NetworkService _networkService = NetworkService();
+
+  bool _isOnline = false;
+  String _networkType = 'Checking...';
+
+  StreamSubscription<List<ConnectivityResult>>? _networkSubscription;
+  // MQTT monitoring
+  final MqttService _mqttService = MqttService();
+
+  bool _isMqttConnected = false;
+  String _mqttStatus = 'Connecting...';
+  String _lastMqttMessage = 'No messages yet';
+  String _mqttSendStatus = 'No messages sent yet';
+  bool _mqttConnecting = false;
+  StreamSubscription<String>? _mqttMessageSubscription;
+
   @override
   void initState() {
     super.initState();
     _loadDevices();
+
+    // Слухаємо MQTT-повідомлення один раз
+    _mqttMessageSubscription = _mqttService.messages.listen((message) {
+      if (!mounted) return;
+
+      setState(() {
+        _lastMqttMessage = message;
+        _mqttSendStatus = 'Message received from broker';
+      });
+    });
+
+    _initNetworkMonitoring();
   }
 
   Future<void> _loadDevices() async {
@@ -40,6 +76,167 @@ class _MainScreenState extends State<MainScreen> {
       setState(() => _isLoading = false);
       _showMessage('Could not load devices: $e');
     }
+  }
+
+  Future<void> _initNetworkMonitoring() async {
+    _networkSubscription = _networkService.connectivityStream.listen(
+      _updateNetworkStatus,
+    );
+
+    final results = await _networkService.checkConnectivity();
+
+    if (!mounted) return;
+
+    _updateNetworkStatus(results);
+  }
+
+  void _updateNetworkStatus(List<ConnectivityResult> results) {
+    if (!mounted) return;
+
+    final online = _networkService.isConnected(results);
+    final networkType = _networkService.getNetworkType(results);
+
+    setState(() {
+      _isOnline = online;
+      _networkType = networkType;
+    });
+
+    if (!online) {
+      // Втратили мережу — відключаємо MQTT
+      _mqttService.disconnect();
+
+      setState(() {
+        _isMqttConnected = false;
+        _mqttStatus = 'Disconnected: no network';
+      });
+    } else {
+      // Мережа з'явилася — пробуємо підключитися знову
+      _connectMqtt();
+    }
+  }
+
+  Future<void> _connectMqtt() async {
+    if (!_isOnline) {
+      setState(() {
+        _isMqttConnected = false;
+        _mqttStatus = 'Waiting for network...';
+      });
+      return;
+    }
+
+    if (_mqttConnecting || _isMqttConnected) return;
+
+    _mqttConnecting = true;
+
+    setState(() {
+      _mqttStatus = 'Connecting to broker...';
+    });
+
+    try {
+      final connected = await _mqttService.connect();
+
+      if (!mounted) {
+        if (connected) _mqttService.disconnect();
+        return;
+      }
+
+      // Перевіряємо, чи мережа не зникла під час підключення
+      if (!_isOnline) {
+        _mqttService.disconnect();
+
+        setState(() {
+          _isMqttConnected = false;
+          _mqttStatus = 'Disconnected: no network';
+        });
+        return;
+      }
+
+      setState(() {
+        _isMqttConnected = connected;
+        _mqttStatus = connected ? 'Connected to broker' : 'Connection failed';
+      });
+
+      if (connected) {
+        _mqttService.subscribe('homeflow/lab01/test/messages');
+      }
+    } catch (e) {
+      debugPrint('MQTT connection error: $e');
+
+      if (mounted) {
+        setState(() {
+          _isMqttConnected = false;
+          _mqttStatus = 'Connection error';
+        });
+      }
+    } finally {
+      _mqttConnecting = false;
+    }
+  }
+
+  void _sendMqttTestMessage() {
+    if (!_isMqttConnected) {
+      _showMessage('MQTT is not connected');
+      return;
+    }
+
+    final message = 'HomeFlow test message ${DateTime.now().toIso8601String()}';
+
+    _mqttService.publish('homeflow/lab01/test/messages', message);
+
+    setState(() {
+      _mqttSendStatus = 'Message published, waiting for broker response...';
+    });
+  }
+
+  Widget _buildNetworkStatus() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: _isOnline
+            ? Colors.green.withValues(alpha: 0.1)
+            : Colors.red.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            _isOnline ? Icons.wifi : Icons.wifi_off,
+            color: _isOnline ? Colors.green : Colors.red,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _isOnline ? 'Online' : 'Offline',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: _isOnline ? Colors.green : Colors.red,
+                  ),
+                ),
+                Text(
+                  _networkType,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          Icon(
+            _isOnline ? Icons.check_circle : Icons.warning_amber,
+            color: _isOnline ? Colors.green : Colors.red,
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _networkSubscription?.cancel();
+    _mqttMessageSubscription?.cancel();
+    _mqttService.dispose();
+    super.dispose();
   }
 
   void _showMessage(String message) {
@@ -175,6 +372,76 @@ class _MainScreenState extends State<MainScreen> {
     }
   }
 
+  Widget _buildMqttStatus() {
+    final color = _isMqttConnected ? Colors.green : Colors.orange;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                _isMqttConnected
+                    ? Icons.cloud_done_outlined
+                    : Icons.cloud_off_outlined,
+                color: color,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'MQTT Broker',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    Text(_mqttStatus, style: TextStyle(color: color)),
+                  ],
+                ),
+              ),
+              Icon(
+                _isMqttConnected
+                    ? Icons.check_circle
+                    : Icons.warning_amber_rounded,
+                color: color,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          const Divider(),
+          const Text(
+            'Message status:',
+            style: TextStyle(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 4),
+          Text(_mqttSendStatus, style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 12),
+          const Text(
+            'Last received message:',
+            style: TextStyle(fontWeight: FontWeight.w600),
+          ),
+          Text(_lastMqttMessage, style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _isMqttConnected ? _sendMqttTestMessage : null,
+              icon: const Icon(Icons.send_outlined),
+              label: const Text('Send test MQTT message'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final sensors = [
@@ -245,8 +512,18 @@ class _MainScreenState extends State<MainScreen> {
                         'Here is your home overview.',
                         style: TextStyle(color: AppTheme.secondaryTextColor),
                       ),
+                      const SizedBox(height: 16),
+
+                      // Network connection status
+                      _buildNetworkStatus(),
+                      const SizedBox(height: 24),
+
                       const SizedBox(height: 24),
                       HomeStatusCard(connectedDevices: activeDevices),
+                      const SizedBox(height: 16),
+
+                      _buildMqttStatus(),
+
                       const SizedBox(height: 28),
                       Text(
                         'Environment',
