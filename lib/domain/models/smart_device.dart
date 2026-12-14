@@ -43,6 +43,19 @@ class SmartDevice {
     };
   }
 
+  factory SmartDevice.fromApiJson(Map<String, dynamic> json) {
+    final active = json['isActive'] as bool? ?? false;
+
+    return SmartDevice(
+      id: json['id'].toString(),
+      name: json['name'] as String? ?? 'Unknown device',
+      room: json['room'] as String? ?? 'Unknown',
+      status: json['status'] as String? ?? (active ? 'ON' : 'OFF'),
+      iconKey: json['type'] as String? ?? 'lightbulb',
+      isActive: active,
+    );
+  }
+
   factory SmartDevice.fromJson(Map<String, dynamic> json) {
     return SmartDevice(
       id: json['id'] as String,

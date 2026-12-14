@@ -2,76 +2,107 @@ import '../../domain/models/smart_device.dart';
 import '../../domain/repositories/device_repository.dart';
 import '../../domain/repositories/auth_repository.dart';
 import '../datasources/local_storage.dart';
+import '../datasources/database_helper.dart';
+import '../datasources/remote_api.dart';
 
 class DeviceRepositoryImpl implements DeviceRepository {
   final LocalStorage _storage;
   final AuthRepository _authRepository;
+  final RemoteApi _remoteApi;
+  final DatabaseHelper _database;
 
   static const String _legacyDevicesKey = 'smart_devices';
 
-  DeviceRepositoryImpl(this._storage, this._authRepository);
+  DeviceRepositoryImpl(
+    this._storage,
+    this._authRepository,
+    this._remoteApi,
+    this._database,
+  );
 
-  Future<String> _getDevicesKey() async {
+  Future<String> _getUserId() async {
     final user = await _authRepository.getCurrentUser();
 
     if (user == null) {
       throw StateError('User is not authenticated.');
     }
 
-    final userKey = 'smart_devices_${user.id}';
-
-    // Migrate the old shared device list to the first user's account.
-    final existingUserData = await _storage.readJson(userKey);
-    final legacyData = await _storage.readJson(_legacyDevicesKey);
-
-    if (existingUserData == null && legacyData != null) {
-      await _storage.saveJson(userKey, legacyData);
-      await _storage.remove(_legacyDevicesKey);
-    }
-
-    return userKey;
+    return user.id;
   }
 
-  Future<List<SmartDevice>> _readDevices(String key) async {
-    final data = await _storage.readJson(key);
+  Future<List<SmartDevice>> _getCachedDevices(String userId) async {
+    final rows = await _database.getDevices(userId);
 
-    if (data == null) {
-      final defaultDevices = _getDefaultDevices();
-      await _saveDevices(key, defaultDevices);
-      return defaultDevices;
+    if (rows.isNotEmpty) {
+      return rows.map((row) {
+        final data = Map<String, dynamic>.from(row);
+        data['isActive'] = data['isActive'] == 1;
+        return SmartDevice.fromJson(data);
+      }).toList();
     }
 
-    return (data as List)
-        .map(
-          (item) =>
-              SmartDevice.fromJson(Map<String, dynamic>.from(item as Map)),
-        )
-        .toList();
+    // Migrate existing SharedPreferences data if available.
+    final userKey = 'smart_devices_$userId';
+    var saved = await _storage.readJson(userKey);
+
+    saved ??= await _storage.readJson(_legacyDevicesKey);
+
+    final devices = saved != null
+        ? (saved as List)
+              .map(
+                (item) => SmartDevice.fromJson(
+                  Map<String, dynamic>.from(item as Map),
+                ),
+              )
+              .toList()
+        : _getDefaultDevices();
+
+    await _saveDevices(userId, devices);
+    return devices;
+  }
+
+  Future<void> _saveDevices(String userId, List<SmartDevice> devices) async {
+    await _database.saveDevices(
+      userId,
+      devices.map((device) => device.toJson()).toList(),
+    );
   }
 
   @override
   Future<List<SmartDevice>> getDevices() async {
-    final key = await _getDevicesKey();
-    return _readDevices(key);
+    final userId = await _getUserId();
+
+    try {
+      final data = await _remoteApi.getDevices();
+
+      final devices = data.map((item) {
+        return SmartDevice.fromApiJson(Map<String, dynamic>.from(item as Map));
+      }).toList();
+
+      await _saveDevices(userId, devices);
+      return devices;
+    } catch (_) {
+      return _getCachedDevices(userId);
+    }
   }
 
   @override
   Future<void> addDevice(SmartDevice device) async {
-    final key = await _getDevicesKey();
-    final devices = await _readDevices(key);
+    final userId = await _getUserId();
+    final devices = await _getCachedDevices(userId);
 
     if (devices.any((item) => item.id == device.id)) {
       throw Exception('Device with this ID already exists.');
     }
 
     devices.add(device);
-    await _saveDevices(key, devices);
+    await _saveDevices(userId, devices);
   }
 
   @override
   Future<void> updateDevice(SmartDevice device) async {
-    final key = await _getDevicesKey();
-    final devices = await _readDevices(key);
+    final userId = await _getUserId();
+    final devices = await _getCachedDevices(userId);
 
     final index = devices.indexWhere((item) => item.id == device.id);
 
@@ -80,24 +111,16 @@ class DeviceRepositoryImpl implements DeviceRepository {
     }
 
     devices[index] = device;
-    await _saveDevices(key, devices);
+    await _saveDevices(userId, devices);
   }
 
   @override
   Future<void> deleteDevice(String id) async {
-    final key = await _getDevicesKey();
-    final devices = await _readDevices(key);
+    final userId = await _getUserId();
+    final devices = await _getCachedDevices(userId);
 
     devices.removeWhere((device) => device.id == id);
-
-    await _saveDevices(key, devices);
-  }
-
-  Future<void> _saveDevices(String key, List<SmartDevice> devices) async {
-    await _storage.saveJson(
-      key,
-      devices.map((device) => device.toJson()).toList(),
-    );
+    await _saveDevices(userId, devices);
   }
 
   List<SmartDevice> _getDefaultDevices() {

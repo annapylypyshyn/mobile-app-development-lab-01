@@ -7,6 +7,8 @@ import '../widgets/home_status_card.dart';
 import '../widgets/sensor_card.dart';
 import '../widgets/device_card.dart';
 import '../services/mqtt_service.dart';
+import '../widgets/device_dialog.dart';
+import '../domain/models/sensor_reading.dart';
 
 import 'dart:async';
 
@@ -24,6 +26,7 @@ class MainScreen extends StatefulWidget {
 class _MainScreenState extends State<MainScreen> {
   List<SmartDevice> _devices = [];
   bool _isLoading = true;
+  late Future<List<SensorReading>> _sensorReadingsFuture;
 
   // Network monitoring
   final NetworkService _networkService = NetworkService();
@@ -46,6 +49,7 @@ class _MainScreenState extends State<MainScreen> {
   void initState() {
     super.initState();
     _loadDevices();
+    _sensorReadingsFuture = Dependencies.sensorRepository.getSensorReadings();
 
     // Слухаємо MQTT-повідомлення один раз
     _mqttMessageSubscription = _mqttService.messages.listen((message) {
@@ -296,7 +300,7 @@ class _MainScreenState extends State<MainScreen> {
     final result = await showDialog<SmartDevice>(
       context: context,
       builder: (dialogContext) {
-        return _DeviceDialog(device: device);
+        return DeviceDialog(device: device);
       },
     );
 
@@ -442,29 +446,93 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
+  Widget _buildSensorSection(int columns, bool isTablet) {
+    return FutureBuilder<List<SensorReading>>(
+      future: _sensorReadingsFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(child: CircularProgressIndicator()),
+          );
+        }
+
+        if (snapshot.hasError) {
+          return Column(
+            children: [
+              const Text('Could not load sensor readings.'),
+              TextButton(
+                onPressed: () {
+                  setState(() {
+                    _sensorReadingsFuture = Dependencies.sensorRepository
+                        .getSensorReadings();
+                  });
+                },
+                child: const Text('Retry'),
+              ),
+            ],
+          );
+        }
+
+        final readings = snapshot.data ?? [];
+
+        if (readings.isEmpty) {
+          return const Center(child: Text('No sensor readings available.'));
+        }
+
+        final latest = readings.reduce((a, b) {
+          return DateTime.parse(a.timestamp)
+                  .isAfter(DateTime.parse(b.timestamp))
+              ? a
+              : b;
+        });
+
+        final sensors = [
+          SensorCard(
+            title: 'Temperature',
+            value: latest.temperature.toStringAsFixed(1),
+            unit: '°C',
+            icon: Icons.thermostat,
+          ),
+          SensorCard(
+            title: 'Humidity',
+            value: latest.humidity.toStringAsFixed(0),
+            unit: '%',
+            icon: Icons.water_drop_outlined,
+          ),
+          SensorCard(
+            title: 'Light Level',
+            value: latest.light.toStringAsFixed(0),
+            unit: 'lux',
+            icon: Icons.light_mode_outlined,
+          ),
+        ];
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            GridView.count(
+              crossAxisCount: columns,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 12,
+              childAspectRatio: isTablet ? 1.3 : 1.0,
+              children: sensors,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Last update: ${latest.timestamp.replaceFirst('T', ' ').replaceFirst('Z', ' UTC')}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final sensors = [
-      const SensorCard(
-        title: 'Temperature',
-        value: '22',
-        unit: '°C',
-        icon: Icons.thermostat,
-      ),
-      const SensorCard(
-        title: 'Humidity',
-        value: '45',
-        unit: '%',
-        icon: Icons.water_drop_outlined,
-      ),
-      const SensorCard(
-        title: 'Air Quality',
-        value: 'Good',
-        unit: '',
-        icon: Icons.air,
-      ),
-    ];
-
     final activeDevices = _devices.where((device) => device.isActive).length;
 
     return Scaffold(
@@ -530,15 +598,7 @@ class _MainScreenState extends State<MainScreen> {
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                       const SizedBox(height: 12),
-                      GridView.count(
-                        crossAxisCount: columns,
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        crossAxisSpacing: 12,
-                        mainAxisSpacing: 12,
-                        childAspectRatio: isTablet ? 1.3 : 1.0,
-                        children: sensors,
-                      ),
+                      _buildSensorSection(columns, isTablet),
                       const SizedBox(height: 28),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -602,146 +662,6 @@ class _MainScreenState extends State<MainScreen> {
           },
         ),
       ),
-    );
-  }
-}
-
-class _DeviceDialog extends StatefulWidget {
-  final SmartDevice? device;
-
-  const _DeviceDialog({this.device});
-
-  @override
-  State<_DeviceDialog> createState() => _DeviceDialogState();
-}
-
-class _DeviceDialogState extends State<_DeviceDialog> {
-  final _formKey = GlobalKey<FormState>();
-
-  late final TextEditingController _nameController;
-  late final TextEditingController _roomController;
-
-  late String _selectedIcon;
-
-  @override
-  void initState() {
-    super.initState();
-
-    _nameController = TextEditingController(text: widget.device?.name ?? '');
-
-    _roomController = TextEditingController(text: widget.device?.room ?? '');
-
-    _selectedIcon = widget.device?.iconKey ?? 'lightbulb';
-  }
-
-  @override
-  void dispose() {
-    _nameController.dispose();
-    _roomController.dispose();
-    super.dispose();
-  }
-
-  void _saveDevice() {
-    if (!_formKey.currentState!.validate()) return;
-
-    final device = widget.device == null
-        ? SmartDevice(
-            id: DateTime.now().microsecondsSinceEpoch.toString(),
-            name: _nameController.text.trim(),
-            room: _roomController.text.trim(),
-            status: 'OFF',
-            iconKey: _selectedIcon,
-            isActive: false,
-          )
-        : widget.device!.copyWith(
-            name: _nameController.text.trim(),
-            room: _roomController.text.trim(),
-            iconKey: _selectedIcon,
-          );
-
-    Navigator.of(context).pop(device);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.device == null ? 'Add Device' : 'Edit Device'),
-      content: Form(
-        key: _formKey,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: _nameController,
-                decoration: const InputDecoration(
-                  labelText: 'Device name',
-                  prefixIcon: Icon(Icons.devices),
-                ),
-                validator: (value) {
-                  if (value == null || value.trim().isEmpty) {
-                    return 'Enter device name';
-                  }
-
-                  return null;
-                },
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _roomController,
-                decoration: const InputDecoration(
-                  labelText: 'Room',
-                  prefixIcon: Icon(Icons.meeting_room_outlined),
-                ),
-                validator: (value) {
-                  if (value == null || value.trim().isEmpty) {
-                    return 'Enter room name';
-                  }
-
-                  return null;
-                },
-              ),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<String>(
-                initialValue: _selectedIcon,
-                decoration: const InputDecoration(
-                  labelText: 'Device type',
-                  prefixIcon: Icon(Icons.category_outlined),
-                ),
-                items: const [
-                  DropdownMenuItem(value: 'lightbulb', child: Text('Light')),
-                  DropdownMenuItem(
-                    value: 'thermostat',
-                    child: Text('Thermostat'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'security',
-                    child: Text('Security sensor'),
-                  ),
-                  DropdownMenuItem(value: 'power', child: Text('Other device')),
-                ],
-                onChanged: (value) {
-                  if (value != null) {
-                    setState(() {
-                      _selectedIcon = value;
-                    });
-                  }
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _saveDevice,
-          child: Text(widget.device == null ? 'Add' : 'Save'),
-        ),
-      ],
     );
   }
 }
