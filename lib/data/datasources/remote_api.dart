@@ -1,11 +1,10 @@
-import 'package:dio/dio.dart';
+﻿import 'package:dio/dio.dart';
 
 class RemoteApi {
   final Dio _dio = Dio();
 
   static const String devicesUrl =
-      'https://10.tools/api/mock-api/m/pyNADQ57sD/devices';
-
+      'https://6b15c2f74dc1db2e1e16f389.mockapi.io/homeflow/devices';
   static const String readingsUrl =
       'https://10.tools/api/mock-api/m/yNABMytd2z/sensor-readings';
 
