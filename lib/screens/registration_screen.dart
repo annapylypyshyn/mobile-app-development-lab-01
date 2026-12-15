@@ -21,7 +21,7 @@ class RegistrationScreen extends StatelessWidget {
         }
 
         if (state.status == AuthStatus.authenticated) {
-          Navigator.pushNamedAndRemoveUntil(context, '/home', (route) => false);
+          Navigator.of(context).popUntil((route) => route.isFirst);
         }
       },
       builder: (context, state) {

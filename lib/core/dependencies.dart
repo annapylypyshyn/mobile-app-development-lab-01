@@ -9,6 +9,11 @@ import '../data/repositories/sensor_repository_impl.dart';
 import '../domain/repositories/auth_repository.dart';
 import '../services/mqtt_service.dart';
 import '../services/network_service.dart';
+import '../logic/devices/devices_cubit.dart';
+import '../logic/sensors/sensors_cubit.dart';
+import '../logic/auth/auth_cubit.dart';
+import '../logic/network/network_cubit.dart';
+import '../logic/mqtt/mqtt_cubit.dart';
 
 final getIt = GetIt.instance;
 
@@ -20,6 +25,22 @@ Future<void> configureDependencies() async {
   getIt.registerLazySingleton<AuthRepository>(
     () => AuthRepositoryImpl(getIt<LocalStorage>()),
   );
+  // Cubit factories
+  getIt.registerFactory<DevicesCubit>(
+    () => DevicesCubit(getIt<DeviceRepositoryImpl>()),
+  );
+
+  getIt.registerFactory<SensorsCubit>(
+    () => SensorsCubit(getIt<SensorRepositoryImpl>()),
+  );
+  getIt.registerFactory<AuthCubit>(
+    () => AuthCubit(getIt<AuthRepository>(), getIt<NetworkService>()),
+  );
+  getIt.registerFactory<NetworkCubit>(
+    () => NetworkCubit(getIt<NetworkService>()),
+  );
+
+  getIt.registerFactory<MqttCubit>(() => MqttCubit(getIt<MqttService>()));
 
   getIt.registerLazySingleton<DeviceRepositoryImpl>(
     () => DeviceRepositoryImpl(

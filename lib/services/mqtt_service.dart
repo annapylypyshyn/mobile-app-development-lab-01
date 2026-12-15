@@ -10,6 +10,7 @@ class MqttService {
   static const int port = 8883;
 
   late MqttServerClient _client;
+  bool _clientInitialized = false;
 
   // Потік отриманих MQTT-повідомлень
   final StreamController<String> _messageController =
@@ -18,14 +19,15 @@ class MqttService {
   Stream<String> get messages => _messageController.stream;
 
   bool get isConnected =>
+      _clientInitialized &&
       _client.connectionStatus?.state == MqttConnectionState.connected;
-
   // Підключення до MQTT broker
 
   Future<bool> connect() async {
     final clientId = 'hf_${DateTime.now().millisecondsSinceEpoch}';
 
     _client = MqttServerClient.withPort(broker, clientId, port);
+    _clientInitialized = true;
 
     // Використовуємо MQTT 3.1.1
     _client.secure = true;

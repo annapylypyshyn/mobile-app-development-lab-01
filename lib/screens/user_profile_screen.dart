@@ -40,11 +40,7 @@ class UserProfileScreen extends StatelessWidget {
     return BlocConsumer<AuthCubit, AuthState>(
       listener: (context, state) {
         if (state.status == AuthStatus.unauthenticated) {
-          Navigator.pushNamedAndRemoveUntil(
-            context,
-            '/login',
-            (route) => false,
-          );
+          Navigator.of(context).popUntil((route) => route.isFirst);
         }
 
         if (state.status == AuthStatus.failure && state.message != null) {

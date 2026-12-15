@@ -4,6 +4,8 @@ import '../../domain/repositories/auth_repository.dart';
 import '../../services/network_service.dart';
 import 'auth_state.dart';
 
+import 'package:flutter/foundation.dart';
+
 class AuthCubit extends Cubit<AuthState> {
   final AuthRepository _authRepository;
   final NetworkService _networkService;
@@ -38,10 +40,17 @@ class AuthCubit extends Cubit<AuthState> {
   Future<void> signIn({required String email, required String password}) async {
     emit(const AuthState(status: AuthStatus.loading));
 
+    debugPrint('LOGIN: started');
+    debugPrint('LOGIN: email = ${email.trim()}');
+
     try {
       final connectivity = await _networkService.checkConnectivity();
+      final connected = _networkService.isConnected(connectivity);
 
-      if (!_networkService.isConnected(connectivity)) {
+      debugPrint('LOGIN: connectivity = $connectivity');
+      debugPrint('LOGIN: connected = $connected');
+
+      if (!connected) {
         emit(
           const AuthState(
             status: AuthStatus.failure,
@@ -56,6 +65,8 @@ class AuthCubit extends Cubit<AuthState> {
         password: password,
       );
 
+      debugPrint('LOGIN: user found = ${user != null}');
+
       if (user == null) {
         emit(
           const AuthState(
@@ -66,8 +77,13 @@ class AuthCubit extends Cubit<AuthState> {
         return;
       }
 
+      debugPrint('LOGIN: emitting authenticated');
+
       emit(AuthState(status: AuthStatus.authenticated, user: user));
-    } catch (e) {
+    } catch (e, stackTrace) {
+      debugPrint('LOGIN ERROR: $e');
+      debugPrint('$stackTrace');
+
       emit(AuthState(status: AuthStatus.failure, message: 'Login failed: $e'));
     }
   }

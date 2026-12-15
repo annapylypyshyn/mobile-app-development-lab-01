@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'core/dependencies.dart';
-import 'domain/repositories/auth_repository.dart';
+
 import 'logic/auth/auth_cubit.dart';
 import 'logic/auth/auth_state.dart';
-import 'services/network_service.dart';
+
 import 'screens/login_screen.dart';
 import 'screens/registration_screen.dart';
 import 'screens/main_screen.dart';
@@ -23,19 +23,16 @@ class SmartHomeApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return BlocProvider(
-      create: (_) =>
-          AuthCubit(getIt<AuthRepository>(), getIt<NetworkService>())
-            ..checkSession(),
+    return BlocProvider<AuthCubit>(
+      lazy: false,
+      create: (_) => getIt<AuthCubit>()..checkSession(),
       child: MaterialApp(
         title: 'HomeFlow',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.lightTheme,
         home: const AuthGate(),
         routes: {
-          '/login': (_) => const LoginScreen(),
           '/register': (_) => const RegistrationScreen(),
-          '/home': (_) => const MainScreen(),
           '/profile': (_) => const UserProfileScreen(),
         },
       ),
