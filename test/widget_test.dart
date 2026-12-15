@@ -2,10 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lab_01/main.dart';
+import 'package:lab_01/core/dependencies.dart';
 
 void main() {
-  setUp(() {
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
+
+    await getIt.reset();
+    await configureDependencies();
   });
 
   testWidgets('Login screen is displayed', (WidgetTester tester) async {

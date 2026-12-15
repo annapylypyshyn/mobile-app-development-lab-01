@@ -1,15 +1,20 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'core/dependencies.dart';
-import 'domain/models/app_user.dart';
+
+import 'logic/auth/auth_cubit.dart';
+import 'logic/auth/auth_state.dart';
+
 import 'screens/login_screen.dart';
 import 'screens/registration_screen.dart';
 import 'screens/main_screen.dart';
 import 'screens/user_profile_screen.dart';
 import 'theme/app_theme.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await configureDependencies();
   runApp(const SmartHomeApp());
 }
 
@@ -18,53 +23,38 @@ class SmartHomeApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'HomeFlow',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.lightTheme,
-      home: const AuthGate(),
-      routes: {
-        '/login': (context) => const LoginScreen(),
-        '/register': (context) => const RegistrationScreen(),
-        '/home': (context) => const MainScreen(),
-        '/profile': (context) => const UserProfileScreen(),
-      },
+    return BlocProvider<AuthCubit>(
+      lazy: false,
+      create: (_) => getIt<AuthCubit>()..checkSession(),
+      child: MaterialApp(
+        title: 'HomeFlow',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.lightTheme,
+        home: const AuthGate(),
+        routes: {
+          '/register': (_) => const RegistrationScreen(),
+          '/profile': (_) => const UserProfileScreen(),
+        },
+      ),
     );
   }
 }
 
-class AuthGate extends StatefulWidget {
+class AuthGate extends StatelessWidget {
   const AuthGate({super.key});
 
   @override
-  State<AuthGate> createState() => _AuthGateState();
-}
-
-class _AuthGateState extends State<AuthGate> {
-  late Future<AppUser?> _sessionFuture;
-
-  @override
-  void initState() {
-    super.initState();
-    _sessionFuture = Dependencies.authRepository.getCurrentUser();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return FutureBuilder<AppUser?>(
-      future: _sessionFuture,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
+    return BlocBuilder<AuthCubit, AuthState>(
+      builder: (context, state) {
+        if (state.status == AuthStatus.initial ||
+            state.status == AuthStatus.loading) {
           return const Scaffold(
             body: Center(child: CircularProgressIndicator()),
           );
         }
 
-        if (snapshot.hasError) {
-          return const LoginScreen();
-        }
-
-        if (snapshot.data != null) {
+        if (state.status == AuthStatus.authenticated) {
           return const MainScreen();
         }
 
