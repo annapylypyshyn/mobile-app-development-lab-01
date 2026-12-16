@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:my_flashlight_plugin/my_flashlight_plugin.dart';
 
 import '../logic/network/network_cubit.dart';
 import '../logic/network/network_state.dart';
@@ -18,6 +20,32 @@ class HomeDashboard extends StatelessWidget {
 
   static const mqttTopic = 'homeflow/lab01/test/messages';
 
+  // Native flashlight plugin integration
+  Future<void> _toggleFlashlight(BuildContext context) async {
+    String message;
+
+    try {
+      final isOn = await MyFlashlightPlugin.toggle();
+
+      message = isOn ? 'Flashlight turned ON' : 'Flashlight turned OFF';
+    } on UnsupportedError {
+      message = 'Flashlight is not supported on this platform';
+    } on PlatformException catch (e) {
+      message = e.code == 'NO_FLASH'
+          ? 'Flashlight is not available on this device'
+          : 'Flashlight error: ${e.message ?? e.code}';
+    } on MissingPluginException {
+      message = 'Flashlight plugin is unavailable';
+    } catch (_) {
+      message = 'Unable to control flashlight';
+    }
+
+    if (!context.mounted) return;
+
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
   @override
   Widget build(BuildContext context) {
     return BlocListener<NetworkCubit, NetworkState>(
@@ -33,9 +61,12 @@ class HomeDashboard extends StatelessWidget {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: const Text(
-            'HomeFlow',
-            style: TextStyle(fontWeight: FontWeight.bold),
+          title: GestureDetector(
+            onLongPress: () => _toggleFlashlight(context),
+            child: const Text(
+              'HomeFlow',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
           ),
           actions: [
             IconButton(
